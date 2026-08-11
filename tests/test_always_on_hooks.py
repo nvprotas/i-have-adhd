@@ -44,6 +44,7 @@ class AlwaysOnHookTest(unittest.TestCase):
 
     def run_hook(self, command):
         env = os.environ.copy()
+        env.pop("CODEX_HOME", None)
         env["CLAUDE_CONFIG_DIR"] = str(self.config_dir)
         return subprocess.run(
             [str(part) for part in command],
@@ -108,15 +109,43 @@ class AlwaysOnHookTest(unittest.TestCase):
 
         self.assertEqual(1, len(set(outputs.values())))
 
-    def test_hook_uses_shell_free_node_exec_form(self):
+    def test_codex_command_executes_script_instead_of_stdin(self):
         config = json.loads((ROOT / "hooks" / "hooks.json").read_text())
         hook = config["hooks"]["SessionStart"][0]["hooks"][0]
+        env = os.environ.copy()
+        env["CLAUDE_PLUGIN_ROOT"] = str(self.plugin_root)
 
-        self.assertEqual("node", hook["command"])
-        self.assertEqual(
-            ["${CLAUDE_PLUGIN_ROOT}/hooks/always-on.mjs"],
-            hook["args"],
+        result = subprocess.run(
+            hook["command"],
+            shell=True,
+            input='{"hook_event_name":"SessionStart"}',
+            capture_output=True,
+            text=True,
+            env=env,
         )
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("", result.stderr)
+
+    def test_node_prefers_codex_home_for_opt_in_flag(self):
+        codex_home = Path(self.temp_dir.name) / "codex home"
+        codex_home.mkdir()
+        (codex_home / ".i-have-adhd-always").touch()
+        env = os.environ.copy()
+        env["CODEX_HOME"] = str(codex_home)
+        env["CLAUDE_CONFIG_DIR"] = str(self.config_dir)
+
+        result = subprocess.run(
+            [shutil.which("node"), self.plugin_root / "hooks" / "always-on.mjs"],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+        self.assertEqual(0, result.returncode)
+        self.assertIn("ADHD MODE ACTIVE", result.stdout)
+        self.assertIn(str(codex_home / ".i-have-adhd-always"), result.stdout)
 
 
 if __name__ == "__main__":
