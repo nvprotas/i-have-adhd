@@ -1,11 +1,12 @@
 // SessionStart hook: injects the full i-have-adhd ruleset when the user has
-// opted in by creating $CODEX_HOME/.i-have-adhd-always or
-// $CLAUDE_CONFIG_DIR/.i-have-adhd-always (default ~/.claude).
+// Автозапуск включается флагом $CODEX_HOME/.i-have-adhd-always или
+// $CLAUDE_CONFIG_DIR/.i-have-adhd-always (по умолчанию ~/.claude).
 // Never blocks session start: any failure exits 0.
 //
-// Runs under Node so it works on macOS, Linux, and Windows without depending on
-// a POSIX shell (`sh`) being on PATH. Native sh and PowerShell implementations
-// remain available as fallbacks.
+// Runs under Node so it works on macOS, Linux, and Windows. The shared Claude
+// Code/Codex hook launches this module from the plugin-root environment rather
+// than relying on platform-specific shell expansion for the script path.
+// Native sh and PowerShell implementations remain available as fallbacks.
 
 import fs from "node:fs";
 import os from "node:os";
@@ -13,11 +14,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 try {
-  const configDir =
-    process.env.CODEX_HOME ||
-    process.env.CLAUDE_CONFIG_DIR ||
-    path.join(os.homedir(), ".claude");
-  const flagPath = path.join(configDir, ".i-have-adhd-always");
+  const claudeDir = process.env.CODEX_HOME || process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
+  const flagPath = path.join(claudeDir, ".i-have-adhd-always");
 
   // Only fire when the user has opted in.
   if (!fs.existsSync(flagPath)) process.exit(0);

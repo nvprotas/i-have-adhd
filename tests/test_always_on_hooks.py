@@ -14,7 +14,7 @@ class AlwaysOnHookTest(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp_dir.cleanup)
-        self.plugin_root = Path(self.temp_dir.name) / "plugin"
+        self.plugin_root = Path(self.temp_dir.name) / "plugin with spaces"
         shutil.copytree(ROOT / "hooks", self.plugin_root / "hooks")
         shutil.copytree(ROOT / "skills", self.plugin_root / "skills")
         self.config_dir = Path(self.temp_dir.name) / "claude config"
@@ -52,6 +52,32 @@ class AlwaysOnHookTest(unittest.TestCase):
             capture_output=True,
             text=True,
             env=env,
+        )
+
+    def run_codex_hook(self, plugin_root=None):
+        config = json.loads((ROOT / "hooks" / "hooks.json").read_text())
+        hook = config["hooks"]["SessionStart"][0]["hooks"][0]
+        env = os.environ.copy()
+        env.pop("CODEX_HOME", None)
+        env["CLAUDE_CONFIG_DIR"] = str(self.config_dir)
+        plugin_root = plugin_root or self.plugin_root
+        env["CLAUDE_PLUGIN_ROOT"] = str(plugin_root)
+        env["PLUGIN_ROOT"] = str(plugin_root)
+        return subprocess.run(
+            hook["command"],
+            check=False,
+            capture_output=True,
+            env=env,
+            input=json.dumps(
+                {
+                    "session_id": "test-session",
+                    "cwd": str(self.plugin_root),
+                    "hook_event_name": "SessionStart",
+                    "source": "startup",
+                }
+            ),
+            shell=True,
+            text=True,
         )
 
     @staticmethod
@@ -109,23 +135,40 @@ class AlwaysOnHookTest(unittest.TestCase):
 
         self.assertEqual(1, len(set(outputs.values())))
 
-    def test_codex_command_executes_script_instead_of_stdin(self):
-        config = json.loads((ROOT / "hooks" / "hooks.json").read_text())
-        hook = config["hooks"]["SessionStart"][0]["hooks"][0]
-        env = os.environ.copy()
-        env["CLAUDE_PLUGIN_ROOT"] = str(self.plugin_root)
+    def test_codex_command_runs_the_hook_instead_of_parsing_session_json(self):
+        (self.config_dir / ".i-have-adhd-always").touch()
 
-        result = subprocess.run(
-            hook["command"],
-            shell=True,
-            input='{"hook_event_name":"SessionStart"}',
-            capture_output=True,
-            text=True,
-            env=env,
-        )
+        result = self.run_codex_hook()
 
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual("", result.stderr)
+        self.assertIn("ADHD MODE ACTIVE (always-on)", result.stdout)
+
+    def test_codex_command_is_silent_without_opt_in_flag(self):
+        result = self.run_codex_hook()
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("", result.stderr)
+        self.assertEqual("", result.stdout)
+
+    def test_codex_command_swallows_missing_plugin_errors(self):
+        result = self.run_codex_hook(self.plugin_root / "missing plugin")
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("", result.stderr)
+        self.assertEqual("", result.stdout)
+
+    def test_hook_uses_a_shared_claude_and_codex_launcher(self):
+        config = json.loads((ROOT / "hooks" / "hooks.json").read_text())
+        hook = config["hooks"]["SessionStart"][0]["hooks"][0]
+
+        self.assertNotIn("args", hook)
+        command = hook["command"]
+        self.assertRegex(command, r'^node(?: --input-type=module)? -e "')
+        self.assertIn("process.env.CLAUDE_PLUGIN_ROOT", command)
+        self.assertIn("process.env.PLUGIN_ROOT", command)
+        self.assertIn("await import", command)
+        self.assertIn(".catch", command)
 
     def test_node_prefers_codex_home_for_opt_in_flag(self):
         codex_home = Path(self.temp_dir.name) / "codex home"
